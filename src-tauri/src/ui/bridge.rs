@@ -31,6 +31,7 @@ use tauri::{AppHandle, Listener, Manager};
 /// Flag enabled when `main.rs` launches the native `eframe`/`egui` UI.
 static NATIVE_UI_ACTIVE: AtomicBool = AtomicBool::new(false);
 static HUB_VISIBLE: AtomicBool = AtomicBool::new(true);
+static HUB_WANTS_KB: AtomicBool = AtomicBool::new(false);
 static POST_ONBOARDING_INIT: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static HUB_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -80,6 +81,14 @@ pub fn set_hub_visible(visible: bool) {
 
 pub fn is_hub_visible() -> bool {
     HUB_VISIBLE.load(Ordering::Relaxed)
+}
+
+pub fn set_hub_wants_keyboard_input(wants: bool) {
+    HUB_WANTS_KB.store(wants, Ordering::Relaxed);
+}
+
+pub fn hub_wants_keyboard_input() -> bool {
+    is_hub_visible() && HUB_WANTS_KB.load(Ordering::Relaxed)
 }
 
 pub fn register_ui_channel(tx: mpsc::Sender<BackendEvent>, ctx: egui::Context) {

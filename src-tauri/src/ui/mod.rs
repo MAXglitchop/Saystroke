@@ -801,6 +801,7 @@ impl eframe::App for HandyFlowApp {
         }
 
         notices::render_toasts(ctx, &palette, &mut self.toasts);
+        bridge::set_hub_wants_keyboard_input(ctx.wants_keyboard_input());
     }
 }
 

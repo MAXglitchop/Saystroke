@@ -1383,6 +1383,10 @@ impl ShortcutAction for TranscribeAction {
                                             }
                                         }
                                         let paste_target_app = crate::ui::focused_app::query_foreground_app();
+                                        let fallback_copy = paste_settings
+                                            .smart_transcript_card
+                                            .then(|| final_text.clone());
+                                        let mut showed_blocked_card = false;
                                         let (outcome, notice) =
                                             match utils::paste(final_text, ah_clone.clone()) {
                                                 Ok(utils::PasteOutcome::Pasted) => {
@@ -1417,13 +1421,35 @@ impl ShortcutAction for TranscribeAction {
                                                     });
                                                     (TranscriptionOutcome::Typed, notice)
                                                 }
-                                                Ok(utils::PasteOutcome::Blocked) => (
-                                                    TranscriptionOutcome::Failed,
-                                                    Some(Notice::new(
-                                                        NoticeCode::PasteBlockedElevated,
-                                                        NoticeSource::Dictation,
-                                                    )),
-                                                ),
+                                                Ok(utils::PasteOutcome::Blocked) => {
+                                                    if let (true, Some(text)) =
+                                                        (owns_ui(), fallback_copy)
+                                                    {
+                                                        showed_blocked_card = true;
+                                                        notices::raise_without_overlay(
+                                                            &ah_clone,
+                                                            Notice::new(
+                                                                NoticeCode::PasteBlockedElevated,
+                                                                NoticeSource::Dictation,
+                                                            ),
+                                                        );
+                                                        crate::ui::bridge::push_event(
+                                                            crate::ui::bridge::BackendEvent::OverlayTranscriptFallback {
+                                                                text,
+                                                                reason: crate::insertion_guard::FallbackReason::BlockedElevated,
+                                                            },
+                                                        );
+                                                        (TranscriptionOutcome::Failed, None)
+                                                    } else {
+                                                        (
+                                                            TranscriptionOutcome::Failed,
+                                                            Some(Notice::new(
+                                                                NoticeCode::PasteBlockedElevated,
+                                                                NoticeSource::Dictation,
+                                                            )),
+                                                        )
+                                                    }
+                                                }
                                                 Err(e) => {
                                                     error!("Failed to paste transcription: {}", e);
                                                     (
@@ -1439,9 +1465,10 @@ impl ShortcutAction for TranscribeAction {
                                             (true, Some(notice)) => {
                                                 notices::raise(&ah_clone, notice)
                                             }
-                                            (true, None) => {
+                                            (true, None) if !showed_blocked_card => {
                                                 utils::hide_recording_overlay(&ah_clone)
                                             }
+                                            (true, None) => {}
                                             (false, Some(notice)) => {
                                                 notices::raise_without_overlay(&ah_clone, notice)
                                             }

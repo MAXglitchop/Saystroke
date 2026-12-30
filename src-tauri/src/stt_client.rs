@@ -355,9 +355,9 @@ pub async fn transcribe_audio(
         "microsoft_foundry" => {
             transcribe_azure(&client, &provider.base_url, key, model, wav_bytes, opts, &keyterms).await?
         }
-        "vercel_ai_gateway" => transcribe_vercel(&client, key, model, &wav_bytes).await?,
-        "alibaba" => transcribe_alibaba(&client, &provider.base_url, key, model, &wav_bytes, &keyterms).await?,
-        "straico" => transcribe_straico(&client, key, model, wav_bytes).await?,
+        "vercel_ai_gateway" => transcribe_vercel(&client, key, model, &wav_bytes, opts).await?,
+        "alibaba" => transcribe_alibaba(&client, &provider.base_url, key, model, &wav_bytes, opts, &keyterms).await?,
+        "straico" => transcribe_straico(&client, key, model, wav_bytes, opts).await?,
         "xai" => transcribe_xai(&client, key, wav_bytes, opts, &keyterms).await?,
         _ => {
             // OpenAI-compatible multipart: groq, openai, openrouter, mistral, fireworks, custom
@@ -507,6 +507,17 @@ async fn transcribe_deepgram(
         .ok_or_else(|| anyhow!("Deepgram response is missing the transcript field."))
 }
 
+fn build_assemblyai_sync_config(opts: &SttOptions, keyterms: &[String]) -> Option<Value> {
+    let mut cfg = serde_json::Map::new();
+    if let Some(lang) = clean_lang(&opts.language) {
+        cfg.insert("language_codes".into(), json!([lang]));
+    }
+    if !keyterms.is_empty() {
+        cfg.insert("keyterms_prompt".into(), json!(keyterms));
+    }
+    (!cfg.is_empty()).then_some(Value::Object(cfg))
+}
+
 async fn transcribe_assemblyai(
     client: &Client,
     key: &str,
@@ -519,14 +530,15 @@ async fn transcribe_assemblyai(
     let mode_lower = opts.mode.trim().to_ascii_lowercase();
     let mode_batch = matches!(mode_lower.as_str(), "batch" | "async");
     let mode_dictation = mode_lower == "dictation";
+    let sync_config_json = build_assemblyai_sync_config(opts, keyterms)
+        .map(|cfg| serde_json::to_string(&cfg))
+        .transpose()?;
 
     if mode_dictation {
         let mut form = Form::new().part("audio", wav_part(wav_bytes.clone())?);
-        if let Some(lang) = clean_lang(&opts.language) {
-            form = form.text("language_code", lang.to_string());
-        }
-        if !keyterms.is_empty() {
-            form = form.text("keyterms_prompt", serde_json::to_string(keyterms)?);
+        if let Some(ref cfg_str) = sync_config_json {
+            let part = Part::text(cfg_str.clone()).mime_str("application/json")?;
+            form = form.part("config", part);
         }
         match client
             .post("https://dictation.assemblyai.com/v1/transcribe")
@@ -557,13 +569,12 @@ async fn transcribe_assemblyai(
     }
 
     if !mode_batch {
-        // Fast sync endpoint (matches Spokenly's default `Sync` mode)
+        // Fast sync endpoint (matches Spokenly's default `Sync` mode).
+        // Language steering and keyterms must be passed inside the JSON `config` part.
         let mut form = Form::new().part("audio", wav_part(wav_bytes.clone())?);
-        if let Some(lang) = clean_lang(&opts.language) {
-            form = form.text("language_code", lang.to_string());
-        }
-        if !keyterms.is_empty() {
-            form = form.text("keyterms_prompt", serde_json::to_string(keyterms)?);
+        if let Some(ref cfg_str) = sync_config_json {
+            let part = Part::text(cfg_str.clone()).mime_str("application/json")?;
+            form = form.part("config", part);
         }
         match client
             .post("https://sync.assemblyai.com/v1/transcribe")
@@ -925,17 +936,45 @@ async fn transcribe_azure(
     Err(anyhow!("Azure Speech response missing 'combinedPhrases'."))
 }
 
+fn build_vercel_payload(b64_audio: &str, model: &str, opts: &SttOptions) -> Value {
+    let mut payload = json!({
+        "audio": b64_audio,
+        "mediaType": "audio/wav",
+    });
+    if let Some(lang) = clean_lang(&opts.language) {
+        let provider_ns = model
+            .split('/')
+            .next()
+            .unwrap_or("openai")
+            .trim()
+            .to_ascii_lowercase();
+        if !provider_ns.is_empty() {
+            let (field, val) = match provider_ns.as_str() {
+                "elevenlabs" => ("language_code", json!(lang)),
+                "google" => ("language_codes", json!([lang])),
+                "openai" | "groq" | "mistral" | "fireworks" => {
+                    let short = lang.split(['-', '_']).next().unwrap_or(lang);
+                    ("language", json!(short))
+                }
+                _ => ("language", json!(lang)),
+            };
+            payload["providerOptions"] = json!({
+                provider_ns: { field: val }
+            });
+        }
+    }
+    payload
+}
+
 async fn transcribe_vercel(
     client: &Client,
     key: &str,
     model: &str,
     wav_bytes: &[u8],
+    opts: &SttOptions,
 ) -> Result<String> {
     let eff_model = if model.is_empty() { "openai/gpt-transcribe" } else { model };
-    let payload = json!({
-        "audio": base64_encode(wav_bytes),
-        "mediaType": "audio/wav",
-    });
+    let payload = build_vercel_payload(&base64_encode(wav_bytes), eff_model, opts);
     let resp = client
         .post("https://ai-gateway.vercel.sh/v4/ai/transcription-model")
         .bearer_auth(key)
@@ -956,21 +995,14 @@ async fn transcribe_vercel(
         .ok_or_else(|| anyhow!("Vercel AI Gateway response missing 'text'."))
 }
 
-async fn transcribe_alibaba(
-    client: &Client,
-    base_url: &str,
-    key: &str,
+fn build_alibaba_payload(
     model: &str,
-    wav_bytes: &[u8],
+    data_uri: &str,
+    opts: &SttOptions,
     keyterms: &[String],
-) -> Result<String> {
-    let base = base_url.trim().trim_end_matches('/');
-    let root = if base.is_empty() { "https://dashscope-intl.aliyuncs.com" } else { base };
-    let url = format!("{root}/api/v1/services/aigc/multimodal-generation/generation");
-    let eff_model = if model.is_empty() { "qwen-audio-3.0-asr-flash" } else { model };
-    let data_uri = format!("data:audio/wav;base64,{}", base64_encode(wav_bytes));
+) -> Value {
     let mut payload = json!({
-        "model": eff_model,
+        "model": model,
         "input": {
             "messages": [{
                 "role": "user",
@@ -978,9 +1010,35 @@ async fn transcribe_alibaba(
             }]
         }
     });
+    let mut params = serde_json::Map::new();
     if !keyterms.is_empty() {
-        payload["parameters"] = json!({ "vocabulary": keyterms });
+        params.insert("vocabulary".into(), json!(keyterms));
     }
+    if let Some(lang) = clean_lang(&opts.language) {
+        let short_lang = lang.split(['-', '_']).next().unwrap_or(lang);
+        params.insert("asr_options".into(), json!({ "language": short_lang }));
+    }
+    if !params.is_empty() {
+        payload["parameters"] = Value::Object(params);
+    }
+    payload
+}
+
+async fn transcribe_alibaba(
+    client: &Client,
+    base_url: &str,
+    key: &str,
+    model: &str,
+    wav_bytes: &[u8],
+    opts: &SttOptions,
+    keyterms: &[String],
+) -> Result<String> {
+    let base = base_url.trim().trim_end_matches('/');
+    let root = if base.is_empty() { "https://dashscope-intl.aliyuncs.com" } else { base };
+    let url = format!("{root}/api/v1/services/aigc/multimodal-generation/generation");
+    let eff_model = if model.is_empty() { "qwen-audio-3.0-asr-flash" } else { model };
+    let data_uri = format!("data:audio/wav;base64,{}", base64_encode(wav_bytes));
+    let payload = build_alibaba_payload(eff_model, &data_uri, opts, keyterms);
     let resp = client
         .post(&url)
         .bearer_auth(key)
@@ -1002,11 +1060,25 @@ async fn transcribe_alibaba(
     Err(anyhow!("Alibaba Cloud response missing transcript text."))
 }
 
+fn build_straico_message(language: &str) -> String {
+    if let Some(lang) = clean_lang(language) {
+        let name = crate::languages::language_name(lang);
+        if name.eq_ignore_ascii_case(lang) {
+            format!("Transcribe the attached audio verbatim in language '{lang}'.")
+        } else {
+            format!("Transcribe the attached audio verbatim in {name} ({lang}).")
+        }
+    } else {
+        "Transcribe the attached audio verbatim.".to_string()
+    }
+}
+
 async fn transcribe_straico(
     client: &Client,
     key: &str,
     model: &str,
     wav_bytes: Vec<u8>,
+    opts: &SttOptions,
 ) -> Result<String> {
     let eff_model = if model.is_empty() { "openai/gpt-4o-mini" } else { model };
     let form = Form::new().part("file", wav_part(wav_bytes)?);
@@ -1028,7 +1100,7 @@ async fn transcribe_straico(
 
     let payload = json!({
         "models": [eff_model],
-        "message": "Transcribe the attached audio verbatim.",
+        "message": build_straico_message(&opts.language),
         "file_urls": [file_url],
         "display_transcripts": true
     });
@@ -1323,6 +1395,49 @@ mod tests {
             p["generation_config"]["transcription_config"]["custom_vocabulary"],
             json!(["Handy"])
         );
+        assert_eq!(
+            p["generation_config"]["transcription_config"]["language_codes"],
+            json!(["en-US"])
+        );
+    }
+
+    #[test]
+    fn builds_assemblyai_sync_config_with_language_codes_and_keyterms() {
+        let auto_opts = SttOptions {
+            language: "auto".into(),
+            ..Default::default()
+        };
+        assert!(build_assemblyai_sync_config(&auto_opts, &[]).is_none());
+
+        let en_opts = SttOptions {
+            language: "en".into(),
+            ..Default::default()
+        };
+        let cfg = build_assemblyai_sync_config(&en_opts, &["Saystroke".into()]).unwrap();
+        assert_eq!(cfg["language_codes"], json!(["en"]));
+        assert_eq!(cfg["keyterms_prompt"], json!(["Saystroke"]));
+    }
+
+    #[test]
+    fn forwards_language_for_alibaba_vercel_and_straico() {
+        let opts = SttOptions {
+            language: "en-IN".into(),
+            ..Default::default()
+        };
+        let ali = build_alibaba_payload("qwen-audio-3.0-asr-flash", "data:audio/wav;base64,AA", &opts, &[]);
+        assert_eq!(ali["parameters"]["asr_options"]["language"], json!("en"));
+
+        let v_openai = build_vercel_payload("AAAA", "openai/gpt-transcribe", &opts);
+        assert_eq!(v_openai["providerOptions"]["openai"]["language"], json!("en"));
+
+        let v_el = build_vercel_payload("AAAA", "elevenlabs/scribe_v3", &opts);
+        assert_eq!(v_el["providerOptions"]["elevenlabs"]["language_code"], json!("en-IN"));
+
+        let v_google = build_vercel_payload("AAAA", "google/gemini-transcribe-1", &opts);
+        assert_eq!(v_google["providerOptions"]["google"]["language_codes"], json!(["en-IN"]));
+
+        assert_eq!(build_straico_message("auto"), "Transcribe the attached audio verbatim.");
+        assert!(build_straico_message("en").contains("English (en)"));
     }
 
     #[test]

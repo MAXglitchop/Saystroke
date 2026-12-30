@@ -13,6 +13,7 @@ use crate::settings::PasteMethod;
 pub enum FallbackReason {
     SwitchedApp,
     NoTextField,
+    BlockedElevated,
 }
 
 impl FallbackReason {
@@ -20,6 +21,7 @@ impl FallbackReason {
         match self {
             FallbackReason::SwitchedApp => "Switched app",
             FallbackReason::NoTextField => "No text field",
+            FallbackReason::BlockedElevated => "Admin app blocked paste",
         }
     }
 }
@@ -33,8 +35,12 @@ fn is_shell_chrome_class(cls: &str) -> bool {
             | "Progman"
             | "WorkerW"
             | "NotifyIconOverflowWindow"
+            | "TopLevelWindowForOverflowXamlIsland"
             | "Windows.UI.Core.CoreWindow"
             | "MultitaskingViewFrame"
+            | "XamlExplorerHostIslandWindow"
+            | "DesktopWindowXamlSource"
+            | "Windows.UI.Input.InputSite.WindowClass"
     )
 }
 
@@ -74,12 +80,22 @@ fn classify_control_type(
         };
     }
     match control_type {
-        // Edit, Document, ComboBox
-        50004 | 50030 | 50003 => {
+        // Edit, ComboBox
+        50004 | 50003 => {
             if value_read_only == Some(true) {
                 EditVerdict::NonEditable
             } else {
                 EditVerdict::Editable
+            }
+        }
+        // Document (e.g. browsers expose entire static web pages as Document with
+        // value_read_only = None). Only treat as editable when UIA confirms it is
+        // writable; caret / TextEdit checks already returned Editable above.
+        50030 => {
+            if value_read_only == Some(false) {
+                EditVerdict::Editable
+            } else {
+                EditVerdict::NonEditable
             }
         }
         // Clearly non-editable UI controls
@@ -161,8 +177,38 @@ mod win {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetAncestor, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo,
-        GetWindowThreadProcessId, GA_ROOT, GUITHREADINFO, GUI_CARETBLINKING,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GA_ROOT, GUITHREADINFO,
     };
+
+    fn is_window_cloaked(hwnd: HWND) -> bool {
+        const DWMWA_CLOAKED: u32 = 14;
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmGetWindowAttribute(
+                hwnd: *mut std::ffi::c_void,
+                dw_attribute: u32,
+                pv_attribute: *mut std::ffi::c_void,
+                cb_attribute: u32,
+            ) -> i32;
+        }
+        let mut cloaked: u32 = 0;
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd.0,
+                DWMWA_CLOAKED,
+                (&mut cloaked as *mut u32).cast::<std::ffi::c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        hr == 0 && cloaked != 0
+    }
+
+    fn is_window_usable_foreground(hwnd: HWND) -> bool {
+        !hwnd.0.is_null()
+            && unsafe { IsWindowVisible(hwnd).as_bool() }
+            && unsafe { !IsIconic(hwnd).as_bool() }
+            && !is_window_cloaked(hwnd)
+    }
 
     fn read_class_name(hwnd: HWND) -> String {
         let mut buf = [0u16; 128];
@@ -189,7 +235,7 @@ mod win {
     pub fn capture_start_hwnd() -> isize {
         unsafe {
             let fg = GetForegroundWindow();
-            if fg.0.is_null() {
+            if !is_window_usable_foreground(fg) {
                 return 0;
             }
             let mut pid = 0u32;
@@ -218,7 +264,8 @@ mod win {
             if GetGUIThreadInfo(tid, &mut info).is_err() {
                 return false;
             }
-            !info.hwndCaret.0.is_null() || info.flags.contains(GUI_CARETBLINKING)
+            // Require a real caret window handle (GUI_CARETBLINKING can linger after focus loss).
+            !info.hwndCaret.0.is_null()
         }
     }
 
@@ -265,11 +312,8 @@ mod win {
                     }
                 };
             let Ok(elem) = (unsafe { automation.GetFocusedElement() }) else {
-                return if is_explorer {
-                    EditVerdict::NonEditable
-                } else {
-                    EditVerdict::Undetermined
-                };
+                // No element holds keyboard focus (e.g. desktop or transition state).
+                return EditVerdict::NonEditable;
             };
             let control_type = unsafe { elem.CurrentControlType() }
                 .map(|c| c.0)
@@ -285,7 +329,13 @@ mod win {
             let explorer_or_shell = is_explorer
                 || matches!(
                     elem_cls.as_str(),
-                    "DirectUIHWND" | "SysListView32" | "SHELLDLL_DefView" | "MSTaskListWClass"
+                    "DirectUIHWND"
+                        | "SysListView32"
+                        | "SHELLDLL_DefView"
+                        | "MSTaskListWClass"
+                        | "Taskbar.TaskbarFrame"
+                        | "DesktopWindowXamlSource"
+                        | "Windows.UI.Input.InputSite.WindowClass"
                 );
             let v = classify_control_type(
                 control_type,
@@ -309,8 +359,20 @@ mod win {
             return None;
         }
         let fg = unsafe { GetForegroundWindow() };
-        if fg.0.is_null() {
+        if !is_window_usable_foreground(fg) {
+            log::info!("InsertionGuard: foreground window is null, minimized, hidden, or cloaked; showing transcript card");
             return Some(FallbackReason::NoTextField);
+        }
+        // Check Saystroke's own native egui window directly via ctx.wants_keyboard_input().
+        let mut fg_pid = 0u32;
+        unsafe { GetWindowThreadProcessId(fg, Some(&mut fg_pid)) };
+        if fg_pid != 0 && fg_pid == unsafe { GetCurrentProcessId() } {
+            return if crate::ui::bridge::hub_wants_keyboard_input() {
+                None
+            } else {
+                log::info!("InsertionGuard: Saystroke window focused without text input; showing transcript card");
+                Some(FallbackReason::NoTextField)
+            };
         }
         let cur_root = root_hwnd(fg).0 as isize;
         if should_treat_as_switched(start_hwnd, cur_root) {
@@ -786,5 +848,24 @@ mod tests {
             classify_control_type(50004, Some(false), false, false, true),
             EditVerdict::Editable
         );
+        // Document requires confirmed writability or TextEdit/caret to avoid pasting into static web pages.
+        assert_eq!(
+            classify_control_type(50030, None, false, false, false),
+            EditVerdict::NonEditable
+        );
+        assert_eq!(
+            classify_control_type(50030, Some(true), false, false, false),
+            EditVerdict::NonEditable
+        );
+        assert_eq!(
+            classify_control_type(50030, Some(false), false, false, false),
+            EditVerdict::Editable
+        );
+        assert_eq!(
+            classify_control_type(50030, None, true, false, false),
+            EditVerdict::Editable
+        );
+        assert!(is_shell_chrome_class("XamlExplorerHostIslandWindow"));
+        assert!(is_shell_chrome_class("Windows.UI.Input.InputSite.WindowClass"));
     }
 }

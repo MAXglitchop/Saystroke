@@ -29,9 +29,49 @@
 
 It combines a **custom native Rust Windows UI** (`eframe`/`egui` + Win32 layered floating Flow Bar, with **zero WebView2 / JavaScript runtime**) with a Rust audio and transcription engine powering microphone capture, Silero VAD, local inference via `transcribe-cpp`, cloud STT/LLM pipelines, global hotkeys, SQLite storage, and clipboard/paste automation.
 
-### Download
+---
 
-Grab the latest Windows x64 installer from the **[Releases page](https://github.com/MAXglitchop/Saystroke/releases/latest)** (`Saystroke_0.10.3_x64-setup.exe`).
+## Why Use Saystroke?
+
+- **Pure Rust, zero WebView bloat:** No Electron or WebView2 runtime. Fast startup, a compact ~18 MB installer, and **0% idle CPU** when tucked into the system tray.
+- **No subscription lock-in:** Use free offline local models on your own GPU (Vulkan) or CPU, or plug in your own API keys for cloud speech models and LLMs.
+- **Fast dictation pipeline:** Pre-warmed STT and LLM connections, live streaming preview, and low-latency native rendering keep response times snappy.
+- **Never lose a note:** The **Smart Transcript Card** catches switched apps, minimized/Desktop states, static browser pages, and elevated (Admin) apps so you can drag & drop or copy instead of pasting into nowhere.
+- **Real privacy control:** Optional **zero-history mode** keeps voice recordings and transcript text off disk while local stats still track streaks, speaking pace, words dictated, time saved, and top apps.
+- **Clean, calm design:** Warm Obsidian Dark and Cream Light themes, crisp typography (`EB Garamond`, `Figtree`, `JetBrains Mono`), and a floating Flow Bar with live waveform feedback.
+
+---
+
+## How to Install (Windows x64)
+
+### 1. Download the Installer
+Go to the **[Releases page](https://github.com/MAXglitchop/Saystroke/releases/latest)** and download **`Saystroke_0.10.3_x64-setup.exe`** (~18 MB).
+
+### 2. Run Setup
+- If you already have an older version of Saystroke running, **quit it from the system tray icon first**.
+- Double-click `Saystroke_0.10.3_x64-setup.exe` and follow the installer prompts.
+- *SmartScreen note:* Because this build is locally packaged and unsigned, Windows may show **"Windows protected your PC"**. Click **More info**, then click **Run anyway** to continue (you can verify the file SHA-256 checksum on the Releases page first).
+
+### 3. Launch & Grant Microphone Access
+- Open **Saystroke** from the Start menu or desktop shortcut.
+- Allow microphone access if Windows asks for permission.
+
+### 4. Pick a Speech Model
+Choose either **Offline Local** or **Cloud API**:
+- **Local (no API key needed):** Open **Models > All**, pick a model (for example Parakeet or Nemotron), and click **Download**. Local inference runs on Vulkan GPU or CPU automatically.
+- **Cloud (bring your own API key):** Open **Models > Your API Keys**, click **+ Add Provider**, paste your API key (Google Gemini, AssemblyAI, OpenAI, Groq, Deepgram, etc.), select your preferred **Language**, and run the connection test.
+
+### 5. Optional: Turn On AI Style Polishing
+- Open **Style > Provider**, add your preferred LLM provider and API key, and test the connection.
+- Toggle **Enabled** on, then pick or edit a prompt under **Style > Prompts** to remove filler words and polish punctuation automatically.
+
+### 6. Start Dictating
+- Click into any text box and press your dictation shortcut (default `Ctrl + Alt`, customizable under **Settings > General & Flow Bar**).
+- Speak naturally, then release (Push-to-Talk) or press again (Toggle mode) to insert the cleaned text.
+- If no text field is active or you switch apps mid-dictation, the **Smart Transcript Card** opens so you can drag & drop or copy your transcript safely.
+
+### 7. Optional: Enable Zero-History Privacy Mode
+- Open **Settings > Advanced > Recording Retention** and choose **Don't Save** to keep voice files and transcripts off disk while keeping local usage stats.
 
 ---
 
@@ -43,12 +83,12 @@ Grab the latest Windows x64 installer from the **[Releases page](https://github.
   - **Listening** · live mic-reactive waveform and exact Saystroke wave mark
   - **Polishing** · animated iridescent border while AI cleans your transcript
   - **Live Preview** · streaming word-by-word text before pasting
-  - **Smart Transcript Card** · if you switch apps mid-dictation, drag & drop or copy your transcript instead of pasting into the wrong window
+  - **Smart Transcript Card** · if you switch apps mid-dictation, leave focus on the Desktop, click a static page, or target an Admin app, drag & drop or copy your transcript safely
 - **Local Offline + Cloud Speech Models**
   - **Local (`transcribe-cpp`):** Whisper, Parakeet, and Nemotron GGUF/ggml models with GPU acceleration (**Vulkan**) or CPU fallback.
-  - **Cloud (BYO API Keys):** Google Gemini (including Live), AssemblyAI, OpenAI, Groq, Deepgram, Mistral, ElevenLabs, Cartesia, Cohere, Fireworks, Sarvam, and more.
+  - **Cloud (BYO API Keys):** Google Gemini (including Live), AssemblyAI (`sync`, `dictation`, and `batch`), OpenAI, Groq, Deepgram, Mistral, ElevenLabs, Cartesia, Cohere, Fireworks, Sarvam, Alibaba Cloud, Vercel AI Gateway, Straico, xAI, and more.
 - **AI Style & Post-Processing:** Editable writing-style prompts remove filler words, fix punctuation, and format output using your chosen LLM provider, with pre-warmed connections to lower latency.
-- **Privacy-First History & Local Tracker:** Choose full history, time-limited retention, or **zero-history mode** (keeps voice files and transcripts off disk) while local stats still track streaks, speaking pace, words dictated, time saved, and top apps.
+- **Privacy-First History & Local Tracker:** Choose full history, time-limited retention, or **zero-history mode** while local stats still track streaks, speaking pace, words dictated, time saved, and top apps.
 - **Custom Dictionary:** Teach names, acronyms, and domain terms with fuzzy matching.
 - **Editorial Dark & Cream Light Themes:** Matching three-step depth across warm Obsidian Dark (`#161513 → #1E1C19 → #272420`) and warm Cream Light (`#EAE1D1 → #F3EDE1 → #FAF5EA`) modes.
 

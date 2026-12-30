@@ -78,6 +78,8 @@ pub(crate) fn query_foreground_app() -> Option<FocusedAppInfo> {
     #[link(name = "user32")]
     extern "system" {
         fn GetForegroundWindow() -> *mut c_void;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn IsIconic(hwnd: *mut c_void) -> i32;
         fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
         fn GetClassNameW(hwnd: *mut c_void, buf: *mut u16, max_count: i32) -> i32;
         fn GetWindowTextW(hwnd: *mut c_void, buf: *mut u16, max_count: i32) -> i32;
@@ -159,8 +161,31 @@ pub(crate) fn query_foreground_app() -> Option<FocusedAppInfo> {
 
     unsafe {
         let hwnd = GetForegroundWindow();
-        if hwnd.is_null() {
+        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
             return None;
+        }
+        {
+            const DWMWA_CLOAKED: u32 = 14;
+            #[link(name = "dwmapi")]
+            extern "system" {
+                fn DwmGetWindowAttribute(
+                    hwnd: *mut c_void,
+                    dw_attribute: u32,
+                    pv_attribute: *mut c_void,
+                    cb_attribute: u32,
+                ) -> i32;
+            }
+            let mut cloaked: u32 = 0;
+            if DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&mut cloaked as *mut u32).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            ) == 0
+                && cloaked != 0
+            {
+                return None;
+            }
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
@@ -177,8 +202,12 @@ pub(crate) fn query_foreground_app() -> Option<FocusedAppInfo> {
                 | "Progman"
                 | "WorkerW"
                 | "NotifyIconOverflowWindow"
+                | "TopLevelWindowForOverflowXamlIsland"
                 | "Windows.UI.Core.CoreWindow"
                 | "MultitaskingViewFrame"
+                | "XamlExplorerHostIslandWindow"
+                | "DesktopWindowXamlSource"
+                | "Windows.UI.Input.InputSite.WindowClass"
         ) {
             return None;
         }

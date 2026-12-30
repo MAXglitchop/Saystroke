@@ -1070,6 +1070,7 @@ impl RendererState {
                     match fallback_reason {
                         FallbackReason::NoTextField => "Drag into a text field",
                         FallbackReason::SwitchedApp => "Switched · drag to insert",
+                        FallbackReason::BlockedElevated => "Admin app · copy or drag",
                     }
                 };
                 draw_text_left(
