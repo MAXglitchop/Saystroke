@@ -297,8 +297,19 @@ fn initialize_core_logic(app_handle: &AppHandle) {
 
     let tray = tray_builder
         .on_menu_event(|app, event| match event.id.as_ref() {
+            "open_models" => {
+                if crate::ui::bridge::native_ui_active() {
+                    crate::ui::bridge::show_hub_models_all();
+                } else {
+                    show_main_window(app);
+                }
+            }
             "settings" => {
-                show_main_window(app);
+                if crate::ui::bridge::native_ui_active() {
+                    crate::ui::bridge::show_hub_settings();
+                } else {
+                    show_main_window(app);
+                }
             }
             "secure_input_warning" => {
                 // Full explanation lives in the settings-window banner
@@ -384,9 +395,9 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     app_handle.listen("model-state-changed", move |_| {
         tray::update_tray_menu(&app_handle_for_listener);
     });
-    // A download or delete can change what the language submenu offers (the
-    // language detector arriving makes Auto usable).
-    for event in ["model-download-complete", "model-deleted"] {
+    // A download, delete, or history change updates the language submenu and
+    // whether "Copy Last Transcript" is enabled.
+    for event in ["model-download-complete", "model-deleted", "history-updated"] {
         let app_handle_for_listener = app_handle.clone();
         app_handle.listen(event, move |_| {
             tray::update_tray_menu(&app_handle_for_listener);

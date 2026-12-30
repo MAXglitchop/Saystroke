@@ -183,6 +183,8 @@ struct HandyFlowApp {
     onboarding_checked: bool,
     wpm_spring: Spring,
     preview_theme_override: Option<bool>,
+    #[cfg(windows)]
+    reveal_after_frames: u8,
 }
 
 impl HandyFlowApp {
@@ -232,6 +234,8 @@ impl HandyFlowApp {
             onboarding_checked: false,
             wpm_spring: Spring::new(0.0),
             preview_theme_override,
+            #[cfg(windows)]
+            reveal_after_frames: 0,
         }
     }
 
@@ -243,11 +247,40 @@ impl HandyFlowApp {
                     bridge::append_log(log::Level::Info, "ui", "Backend ready".into());
                     bridge::refresh_snapshot_async();
                 }
-                BackendEvent::ShowHub => {
+                BackendEvent::ShowHub(target) => {
+                    match target {
+                        bridge::HubTarget::Current => {}
+                        bridge::HubTarget::ModelsAll => {
+                            self.section = NavSection::Models;
+                            self.vs.models_tab = views::ModelsTab::All;
+                            self.vs.model_search.clear();
+                        }
+                        bridge::HubTarget::Settings => {
+                            self.section = NavSection::Settings;
+                        }
+                    }
                     bridge::set_hub_visible(true);
-                    ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
-                    ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    #[cfg(windows)]
+                    {
+                        if bridge::is_hub_cloaked() {
+                            // Restore Taskbar/Alt+Tab style behind the cloak first,
+                            // then paint two fresh frames before uncloaking so Windows
+                            // never exposes a transparent or stale GL surface.
+                            bridge::win32_restore_style_while_cloaked();
+                            self.reveal_after_frames = 3;
+                            ctx.request_repaint();
+                        } else {
+                            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                            ctx.send_viewport_cmd(ViewportCommand::Focus);
+                            bridge::win32_uncloak_and_focus_hub();
+                        }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+                        ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(ViewportCommand::Focus);
+                    }
                 }
                 BackendEvent::OverlayShow(mode) => {
                     bridge::append_log(log::Level::Debug, "flow_bar", format!("Show overlay: {mode:?}"));
@@ -575,6 +608,18 @@ impl eframe::App for HandyFlowApp {
 
         self.drain_events(ctx);
 
+        // Once fresh frames have been rendered and swapped behind DWMWA_CLOAK,
+        // lift the cloak and focus the Hub window cleanly.
+        #[cfg(windows)]
+        if self.reveal_after_frames > 0 {
+            self.reveal_after_frames -= 1;
+            if self.reveal_after_frames == 0 {
+                bridge::win32_uncloak_and_focus_hub();
+            } else {
+                ctx.request_repaint();
+            }
+        }
+
         // When KeyboardImplementation::Tauri is active, capture shortcut presses straight from egui.
         if self.snap.settings.keyboard_implementation
             == crate::settings::KeyboardImplementation::Tauri
@@ -654,6 +699,10 @@ impl eframe::App for HandyFlowApp {
         }
 
         if ctx.input(|i| i.viewport().close_requested()) {
+            #[cfg(windows)]
+            {
+                self.reveal_after_frames = 0;
+            }
             if bridge::tray_enabled() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 if !bridge::hide_hub() {

@@ -68,6 +68,7 @@ struct MenuInputs {
     selected_model: String,
     /// `(id, name)` of downloaded models, sorted by name.
     downloaded_models: Vec<(String, String)>,
+    has_history: bool,
     locale: String,
     /// The language submenu, when the selected model has languages to pick.
     language: Option<LanguageMenu>,
@@ -380,6 +381,11 @@ fn compute_desired(app: &AppHandle, icon_state: TrayIconState) -> TrayDesired {
             })
     };
 
+    let has_history = app
+        .try_state::<Arc<HistoryManager>>()
+        .and_then(|hm| hm.get_latest_completed_entry().ok().flatten())
+        .is_some();
+
     TrayDesired {
         icon_path: get_icon_path(theme, icon_state, badge),
         menu: MenuInputs {
@@ -390,6 +396,7 @@ fn compute_desired(app: &AppHandle, icon_state: TrayIconState) -> TrayDesired {
             model_loaded,
             selected_model: settings.selected_model,
             downloaded_models,
+            has_history,
             locale: settings.app_language,
             language,
         },
@@ -675,7 +682,7 @@ fn build_menu(app: &AppHandle, inputs: &MenuInputs) -> tauri::Result<(Menu<tauri
         app,
         "copy_last_transcript",
         &strings.copy_last_transcript,
-        true,
+        inputs.has_history,
         None::<&str>,
     )?;
     let quit_i = MenuItem::with_id(app, "quit", &strings.quit, true, quit_accelerator)?;
@@ -698,22 +705,14 @@ fn build_menu(app: &AppHandle, inputs: &MenuInputs) -> tauri::Result<(Menu<tauri
             ],
         )?
     } else {
-        // Build model submenu — label is the active model name
-        let submenu_label = inputs
-            .downloaded_models
-            .iter()
-            .find(|(id, _)| *id == inputs.selected_model)
-            .map(|(_, name)| name.clone())
-            .unwrap_or_else(|| strings.model.clone());
-
-        let model_submenu =
-            Submenu::with_id(app, "model_submenu", &submenu_label, !inputs.models_locked)?;
-        for (id, name) in &inputs.downloaded_models {
-            let is_active = *id == inputs.selected_model;
-            let item_id = format!("model_select:{}", id);
-            let item = CheckMenuItem::with_id(app, &item_id, name, true, is_active, None::<&str>)?;
-            model_submenu.append(&item)?;
-        }
+        // Direct clickable "Model" entry that opens the Hub on Models -> All
+        let open_models_i = MenuItem::with_id(
+            app,
+            "open_models",
+            &strings.model,
+            true,
+            None::<&str>,
+        )?;
 
         let unload_model_i = MenuItem::with_id(
             app,
@@ -730,7 +729,7 @@ fn build_menu(app: &AppHandle, inputs: &MenuInputs) -> tauri::Result<(Menu<tauri
                 &separator()?,
                 &copy_last_transcript_i,
                 &separator()?,
-                &model_submenu,
+                &open_models_i,
                 &unload_model_i,
                 &separator()?,
                 &settings_i,
@@ -738,7 +737,7 @@ fn build_menu(app: &AppHandle, inputs: &MenuInputs) -> tauri::Result<(Menu<tauri
                 &quit_i,
             ],
         )?;
-        // Right below the model submenu: version, separator, copy, separator, model.
+        // Right below the model item: version, separator, copy, separator, model.
         if let Some(language) = &inputs.language {
             menu.insert(&language_submenu(app, &strings, language)?, 5)?;
         }
@@ -1033,6 +1032,7 @@ mod tests {
             model_loaded: true,
             selected_model: "small".to_string(),
             downloaded_models: vec![("small".to_string(), "Small".to_string())],
+            has_history: true,
             locale: "en".to_string(),
             language: None,
         }

@@ -149,7 +149,7 @@ pub fn push_event(event: BackendEvent) {
         _ => {}
     }
 
-    let wake = is_hub_visible() || matches!(event, BackendEvent::ShowHub);
+    let wake = is_hub_visible() || matches!(event, BackendEvent::ShowHub(_));
     if let Some(slot) = GLOBAL_TX.get() {
         if let Some(tx) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(event);
@@ -185,15 +185,86 @@ pub fn overlay_style_is_hidden() -> bool {
 }
 
 pub fn show_hub() {
+    show_hub_at(HubTarget::Current);
+}
+
+pub fn show_hub_models_all() {
+    show_hub_at(HubTarget::ModelsAll);
+}
+
+pub fn show_hub_settings() {
+    show_hub_at(HubTarget::Settings);
+}
+
+pub fn show_hub_at(target: HubTarget) {
     HUB_VISIBLE.store(true, Ordering::Relaxed);
-    push_event(BackendEvent::ShowHub);
+    push_event(BackendEvent::ShowHub(target));
+    // If the Hub is already uncloaked (just behind another window or minimized),
+    // bring it forward immediately. When cloaked in the tray, wait for the UI
+    // thread to render fresh frames behind DWMWA_CLOAK before uncloaking so
+    // Windows never flashes a transparent/stale surface.
     #[cfg(windows)]
-    {
-        win32_show_and_focus_hub();
-        if let Some(slot) = GLOBAL_CTX.get() {
-            if let Some(ctx) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                ctx.request_repaint();
-            }
+    if !is_hub_cloaked() {
+        win32_uncloak_and_focus_hub();
+    }
+}
+
+#[cfg(windows)]
+pub fn is_hub_cloaked() -> bool {
+    HUB_CLOAKED.load(Ordering::Relaxed)
+}
+
+#[cfg(windows)]
+pub fn win32_restore_style_while_cloaked() {
+    use std::ffi::c_void;
+
+    const GWL_EXSTYLE: i32 = -20;
+    const SW_HIDE: i32 = 0;
+    const SW_SHOWNA: i32 = 8;
+    const HWND_TOP: *mut c_void = std::ptr::null_mut();
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, new_long: isize) -> isize;
+        fn ShowWindow(hwnd: *mut c_void, n_cmd_show: i32) -> i32;
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            hwnd_insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+
+    let hwnd = resolve_hub_hwnd();
+    if hwnd.is_null() {
+        log::warn!("win32_restore_style_while_cloaked: Hub HWND not found");
+        return;
+    }
+
+    unsafe {
+        if HUB_CLOAKED.load(Ordering::Relaxed) && HUB_EX_STYLE_SAVED.load(Ordering::Relaxed) {
+            let orig_ex = HUB_SAVED_EX_STYLE.load(Ordering::Relaxed);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_ex);
+            // Toggle visibility synchronously while still cloaked so Windows restores
+            // the Taskbar/Alt+Tab entry with zero visual flash.
+            ShowWindow(hwnd, SW_HIDE);
+            ShowWindow(hwnd, SW_SHOWNA);
+            SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
         }
     }
 }
@@ -362,7 +433,7 @@ fn win32_hide_hub() -> bool {
 }
 
 #[cfg(windows)]
-fn win32_show_and_focus_hub() {
+pub fn win32_uncloak_and_focus_hub() {
     use std::ffi::c_void;
 
     const DWMWA_CLOAK: u32 = 13;
@@ -374,13 +445,13 @@ fn win32_show_and_focus_hub() {
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOSIZE: u32 = 0x0001;
     const SWP_FRAMECHANGED: u32 = 0x0020;
-    const SWP_ASYNCWINDOWPOS: u32 = 0x4000;
 
     #[link(name = "user32")]
     extern "system" {
         fn IsIconic(hwnd: *mut c_void) -> i32;
+        fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
         fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, new_long: isize) -> isize;
-        fn ShowWindowAsync(hwnd: *mut c_void, n_cmd_show: i32) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, n_cmd_show: i32) -> i32;
         fn SetWindowPos(
             hwnd: *mut c_void,
             hwnd_insert_after: *mut c_void,
@@ -405,7 +476,7 @@ fn win32_show_and_focus_hub() {
 
     let hwnd = resolve_hub_hwnd();
     if hwnd.is_null() {
-        log::warn!("win32_show_and_focus_hub: could not find Hub HWND titled 'Saystroke'");
+        log::warn!("win32_uncloak_and_focus_hub: could not find Hub HWND titled 'Saystroke'");
         return;
     }
 
@@ -413,17 +484,20 @@ fn win32_show_and_focus_hub() {
         let was_cloaked = HUB_CLOAKED.swap(false, Ordering::Relaxed);
         if was_cloaked && HUB_EX_STYLE_SAVED.load(Ordering::Relaxed) {
             let orig_ex = HUB_SAVED_EX_STYLE.load(Ordering::Relaxed);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_ex);
-            ShowWindowAsync(hwnd, SW_HIDE);
-            SetWindowPos(
-                hwnd,
-                HWND_TOP,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_ASYNCWINDOWPOS,
-            );
+            if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) != orig_ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, orig_ex);
+                ShowWindow(hwnd, SW_HIDE);
+                ShowWindow(hwnd, SW_SHOW);
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED,
+                );
+            }
         }
         let cloak: u32 = 0;
         let _ = DwmSetWindowAttribute(
@@ -437,11 +511,11 @@ fn win32_show_and_focus_hub() {
         } else {
             SW_SHOW
         };
-        ShowWindowAsync(hwnd, cmd);
+        ShowWindow(hwnd, cmd);
         BringWindowToTop(hwnd);
         SetForegroundWindow(hwnd);
         log::debug!(
-            "Tray show_hub: signaled HWND {:p} (cmd={}, was_cloaked={})",
+            "Hub uncloaked and focused: HWND {:p} (cmd={}, was_cloaked={})",
             hwnd,
             cmd,
             was_cloaked
@@ -524,10 +598,17 @@ pub enum OverlayMode {
     TranscriptFallback,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HubTarget {
+    Current,
+    ModelsAll,
+    Settings,
+}
+
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
     BackendReady,
-    ShowHub,
+    ShowHub(HubTarget),
     OverlayShow(OverlayMode),
     OverlayHide,
     OverlayRecordingReady,
