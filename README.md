@@ -15,11 +15,9 @@
   </p>
 
   <p>
-    <a href="assets/Saystroke_Showcase.mp4">
-      <img src="assets/video-poster.png" alt="Watch the 60-second Saystroke showcase video" width="820" />
-    </a>
+    <img src="assets/Saystroke_Demo.gif" alt="Saystroke feature walkthrough and animated Flow Bar" width="800" />
     <br />
-    <sub><a href="assets/Saystroke_Showcase.mp4"><strong>Watch / Download the 60-second showcase video (MP4 · 1280×720 · 30 fps)</strong></a></sub>
+    <sub><strong>24s walkthrough preview (auto-playing)</strong> · <a href="https://github.com/MAXglitchop/Saystroke/raw/main/assets/Saystroke_Showcase.mp4"><strong>Download full 60s HD video (MP4 · 1280×720 · 30 fps · 2.2 MB)</strong></a></sub>
   </p>
 </div>
 
