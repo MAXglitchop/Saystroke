@@ -199,6 +199,15 @@ extern "system" {
     fn PostQuitMessage(code: i32);
     fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
     fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+    fn SetWindowPos(
+        hwnd: *mut c_void,
+        hwnd_insert_after: *mut c_void,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
     fn SetTimer(hwnd: *mut c_void, id: usize, elapse_ms: u32, cb: *const c_void) -> usize;
     fn KillTimer(hwnd: *mut c_void, id: usize) -> i32;
     fn LoadCursorW(inst: *mut c_void, name: *const u16) -> *mut c_void;
@@ -337,6 +346,7 @@ struct RendererState {
     last_fallback_key: u64,
     last_mode: OverlayMode,
     last_state_key: u64,
+    last_fg_hwnd: isize,
 }
 
 thread_local! {
@@ -392,6 +402,29 @@ impl RendererState {
             last_fallback_key: 0,
             last_mode: OverlayMode::Hidden,
             last_state_key: 0,
+            last_fg_hwnd: 0,
+        }
+    }
+
+    /// Re-assert topmost Z-order without activating or minimizing fullscreen apps.
+    fn ensure_topmost(&self) {
+        const HWND_TOPMOST: *mut c_void = -1isize as *mut c_void;
+        const SWP_NOMOVE: u32 = 0x0002;
+        const SWP_NOSIZE: u32 = 0x0001;
+        const SWP_NOACTIVATE: u32 = 0x0010;
+        const SWP_NOOWNERZORDER: u32 = 0x0200;
+        unsafe {
+            if IsWindowVisible(self.hwnd) != 0 {
+                SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
         }
     }
 
@@ -588,8 +621,9 @@ impl RendererState {
             0
         };
 
+        let mode_changed = eff_mode != self.last_mode;
         // Reset springs and transient fallback UI state cleanly on transitions
-        if eff_mode != self.last_mode {
+        if mode_changed {
             if matches!(eff_mode, OverlayMode::Recording | OverlayMode::Streaming) {
                 self.bar_heights = [BAR_MIN_H; WAVE_BARS];
                 self.bar_vels = [0.0; WAVE_BARS];
@@ -1386,6 +1420,9 @@ impl RendererState {
             ReleaseDC(std::ptr::null_mut(), screen_dc);
             if IsWindowVisible(self.hwnd) == 0 {
                 ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                self.ensure_topmost();
+            } else if mode_changed {
+                self.ensure_topmost();
             }
         }
     }
@@ -2269,6 +2306,13 @@ extern "system" fn wnd_proc(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -
                     } else if wp == TIMER_IDLE_CHECK {
                         if !SHOULD_SHOW.load(Ordering::SeqCst) {
                             return;
+                        }
+                        // Re-assert topmost Z-order whenever the active window changes
+                        // so borderless games don't bury the Flow Bar or Smart Transcript Card.
+                        let fg = unsafe { GetForegroundWindow() } as isize;
+                        if fg != 0 && fg != hwnd as isize && fg != st.last_fg_hwnd {
+                            st.last_fg_hwnd = fg;
+                            st.ensure_topmost();
                         }
                         // Always track the real foreground app on this dedicated thread
                         // even when Handy's main window is hidden, minimized, or covered.

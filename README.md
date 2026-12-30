@@ -4,14 +4,13 @@
   <h1>Saystroke</h1>
 
   <p>
-    <strong>Fast, privacy-first voice-to-text for desktop native Rust UI over the open-source <a href="https://github.com/cjpais/Handy">Handy</a> backend.</strong>
+    <strong>Fast, privacy-first voice-to-text for Windows with a native Rust UI.</strong>
   </p>
 
   <p>
     <a href="https://github.com/MAXglitchop/Saystroke/releases/latest"><img src="https://img.shields.io/badge/Download-v0.10.3%20Windows%20x64-a982d6.svg" alt="Download v0.10.3" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7d53a6.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Rust-eframe%20%2F%20egui-272420.svg" alt="Native Rust UI" />
-    <img src="https://img.shields.io/badge/Backend-Handy-7d53a6.svg" alt="Handy Backend" />
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-272420.svg" alt="Platform: Windows x64" />
   </p>
 
@@ -28,7 +27,7 @@
 
 **Saystroke** is an open-source dictation app for **Windows** designed for speed, visual polish, and control over your data. Press your shortcut, speak, and watch cleaned, formatted text land straight into the focused app.
 
-It combines a **custom native Rust Windows UI** (`eframe`/`egui` + Win32 layered floating Flow Bar, with **zero WebView2 / JavaScript runtime**) with the proven, open-source **[Handy](https://github.com/cjpais/Handy) backend** powering audio capture, Silero VAD, local inference via `transcribe-cpp`, cloud STT/LLM pipelines, global hotkeys, SQLite storage, and clipboard/paste automation.
+It combines a **custom native Rust Windows UI** (`eframe`/`egui` + Win32 layered floating Flow Bar, with **zero WebView2 / JavaScript runtime**) with a Rust audio and transcription engine powering microphone capture, Silero VAD, local inference via `transcribe-cpp`, cloud STT/LLM pipelines, global hotkeys, SQLite storage, and clipboard/paste automation.
 
 ### Download
 
@@ -81,14 +80,10 @@ Grab the latest Windows x64 installer from the **[Releases page](https://github.
 
 ---
 
-## Architecture & Attribution
+## Architecture
 
-Saystroke is built directly on top of the **[Handy](https://github.com/cjpais/Handy)** open-source backend (MIT License, Copyright © 2025 CJ Pais):
-
-- **Handy Backend (`src-tauri/src/`):** Audio recording (`handy-recorder`), voice activity detection (`earshot` / Silero VAD), local speech recognition (`transcribe-cpp` / `ggml`), model downloads (`hf-hub`), SQLite history & migrations, global shortcuts (`handy-keys` / `rdev`), clipboard & paste injection (`enigo`), file transcription (`symphonia` + `libopus`), and Tauri runtime integration.
-- **Saystroke Native UI & Additions (`src-tauri/src/ui/`, `src-tauri/src/stats.rs`, `src-tauri/src/stt_client.rs`, `src-tauri/src/stt_live.rs`, `src-tauri/src/insertion_guard.rs`):** Native `eframe`/`egui` Hub, Win32 layered Flow Bar with Smart Transcript Card drag-and-drop, streaming/cloud STT clients, local stats tracker compatible with no-history mode, warm Obsidian/Cream themes, and Saystroke branding & icons.
-
-> Saystroke uses its own branding, icons, and vector logo. It is an independent project built on Handy's MIT-licensed source code and is not affiliated with or endorsed by Handy.
+- **Audio & Transcription Engine (`src-tauri/src/`):** Microphone capture (`handy-recorder`), voice activity detection (`earshot` / Silero VAD), local speech recognition (`transcribe-cpp` / `ggml`), model downloads (`hf-hub`), SQLite history & migrations, global shortcuts (`handy-keys` / `rdev`), clipboard & paste injection (`enigo`), file transcription (`symphonia` + `libopus`), and Tauri runtime integration.
+- **Native UI & Core Features (`src-tauri/src/ui/`, `src-tauri/src/stats.rs`, `src-tauri/src/stt_client.rs`, `src-tauri/src/stt_live.rs`, `src-tauri/src/insertion_guard.rs`):** Native `eframe`/`egui` Hub, Win32 layered Flow Bar with Smart Transcript Card drag-and-drop, streaming/cloud STT clients, local stats tracker compatible with no-history mode, warm Obsidian/Cream themes, and Saystroke branding & icons.
 
 ---
 
@@ -100,7 +95,7 @@ Only the files required to build Saystroke (plus README media) are included:
 .
 ├── .cargo/config.toml         # Build config for transcribe-cpp
 ├── .gitattributes             # Preserves catalog.json line endings
-├── LICENSE                    # MIT License (retaining upstream Handy notice)
+├── LICENSE                    # MIT License
 ├── README.md
 ├── assets/                    # Showcase video, logo SVG, and screenshots
 ├── native-ui-dist/index.html  # Minimal placeholder referenced by Tauri config
@@ -114,8 +109,8 @@ Only the files required to build Saystroke (plus README media) are included:
     ├── icons/                 # Saystroke desktop icons (.ico, .icns, PNGs)
     ├── nsis/installer.nsi     # Windows NSIS installer template
     ├── resources/             # Fonts, Silero VAD model, sounds, logos, tray & provider icons
-    ├── swift/                 # Inherited upstream Handy bridge (unused on Windows)
-    ├── src/                   # Handy backend + native Rust Saystroke UI
+    ├── swift/                 # Unused on Windows
+    ├── src/                   # Core engine + native Rust Saystroke UI
     └── tests/                 # Rust integration tests
 ```
 
@@ -127,9 +122,9 @@ Saystroke compiles directly with Rust and Cargo. **No Node.js, Bun, or WebView f
 
 ### Prerequisites
 
+- **Windows x64** (macOS and Linux are not currently supported)
 - **Rust** (stable toolchain)
 - **CMake** and a C/C++ compiler (for `transcribe-cpp` / `ggml` and `libopus`)
-- **Windows x64** (macOS and Linux are not currently supported)
 - Visual Studio Build Tools 2022 (C++ Desktop workload)
 - [Vulkan SDK](https://vulkan.lunarg.com/) + `SPIRV-Headers` (for GPU-accelerated local inference)
 - NSIS (optional, automatically used by `tauri build` to produce the Windows installer)
@@ -182,6 +177,4 @@ saystroke --transcribe-file <PATH> # Transcribe an audio file headlessly
 
 ## License
 
-Licensed under the **MIT License**. See [LICENSE](LICENSE) for full details.
-
-Upstream backend code: **Copyright (c) 2025 CJ Pais ([Handy](https://github.com/cjpais/Handy))**.
+Licensed under the **MIT License**. See [LICENSE](LICENSE) for full terms and copyright notices.
