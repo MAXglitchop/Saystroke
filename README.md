@@ -12,7 +12,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7d53a6.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Rust-eframe%20%2F%20egui-272420.svg" alt="Native Rust UI" />
     <img src="https://img.shields.io/badge/Backend-Handy-7d53a6.svg" alt="Handy Backend" />
-    <img src="https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20macOS%20%7C%20Linux-272420.svg" alt="Platforms" />
+    <img src="https://img.shields.io/badge/Platform-Windows%20x64-272420.svg" alt="Platform: Windows x64" />
   </p>
 
   <p>
@@ -26,9 +26,9 @@
 
 ## Overview
 
-**Saystroke** is an open-source desktop dictation app designed for speed, visual polish, and control over your data. Press your shortcut, speak, and watch cleaned, formatted text land straight into the focused app.
+**Saystroke** is an open-source dictation app for **Windows** designed for speed, visual polish, and control over your data. Press your shortcut, speak, and watch cleaned, formatted text land straight into the focused app.
 
-It combines a **custom native Rust desktop UI** (`eframe`/`egui` + Win32 layered floating Flow Bar, with **zero WebView2 / JavaScript runtime**) with the proven, open-source **[Handy](https://github.com/cjpais/Handy) backend** powering audio capture, Silero VAD, local inference via `transcribe-cpp`, cloud STT/LLM pipelines, global hotkeys, SQLite storage, and clipboard/paste automation.
+It combines a **custom native Rust Windows UI** (`eframe`/`egui` + Win32 layered floating Flow Bar, with **zero WebView2 / JavaScript runtime**) with the proven, open-source **[Handy](https://github.com/cjpais/Handy) backend** powering audio capture, Silero VAD, local inference via `transcribe-cpp`, cloud STT/LLM pipelines, global hotkeys, SQLite storage, and clipboard/paste automation.
 
 ### Download
 
@@ -46,7 +46,7 @@ Grab the latest Windows x64 installer from the **[Releases page](https://github.
   - **Live Preview** · streaming word-by-word text before pasting
   - **Smart Transcript Card** · if you switch apps mid-dictation, drag & drop or copy your transcript instead of pasting into the wrong window
 - **Local Offline + Cloud Speech Models**
-  - **Local (`transcribe-cpp`):** Whisper, Parakeet, and Nemotron GGUF/ggml models with GPU acceleration (**Vulkan** on Windows/Linux, **Metal** on Apple Silicon) or CPU fallback.
+  - **Local (`transcribe-cpp`):** Whisper, Parakeet, and Nemotron GGUF/ggml models with GPU acceleration (**Vulkan**) or CPU fallback.
   - **Cloud (BYO API Keys):** Google Gemini (including Live), AssemblyAI, OpenAI, Groq, Deepgram, Mistral, ElevenLabs, Cartesia, Cohere, Fireworks, Sarvam, and more.
 - **AI Style & Post-Processing:** Editable writing-style prompts remove filler words, fix punctuation, and format output using your chosen LLM provider, with pre-warmed connections to lower latency.
 - **Privacy-First History & Local Tracker:** Choose full history, time-limited retention, or **zero-history mode** (keeps voice files and transcripts off disk) while local stats still track streaks, speaking pace, words dictated, time saved, and top apps.
@@ -98,7 +98,7 @@ Only the files required to build Saystroke (plus README media) are included:
 
 ```text
 .
-├── .cargo/config.toml         # Static BLAS build config for transcribe-cpp on Linux
+├── .cargo/config.toml         # Build config for transcribe-cpp
 ├── .gitattributes             # Preserves catalog.json line endings
 ├── LICENSE                    # MIT License (retaining upstream Handy notice)
 ├── README.md
@@ -114,7 +114,7 @@ Only the files required to build Saystroke (plus README media) are included:
     ├── icons/                 # Saystroke desktop icons (.ico, .icns, PNGs)
     ├── nsis/installer.nsi     # Windows NSIS installer template
     ├── resources/             # Fonts, Silero VAD model, sounds, logos, tray & provider icons
-    ├── swift/                 # macOS Apple Intelligence bridge
+    ├── swift/                 # Inherited upstream Handy bridge (unused on Windows)
     ├── src/                   # Handy backend + native Rust Saystroke UI
     └── tests/                 # Rust integration tests
 ```
@@ -129,12 +129,10 @@ Saystroke compiles directly with Rust and Cargo. **No Node.js, Bun, or WebView f
 
 - **Rust** (stable toolchain)
 - **CMake** and a C/C++ compiler (for `transcribe-cpp` / `ggml` and `libopus`)
-- **Windows (x64, primary tested target):**
-  - Visual Studio Build Tools 2022 (C++ Desktop workload)
-  - [Vulkan SDK](https://vulkan.lunarg.com/) + `SPIRV-Headers` (for GPU-accelerated local inference)
-  - NSIS (optional, automatically used by `tauri build` to produce the Windows installer)
-- **macOS:** Xcode / Command Line Tools (Metal is linked statically on Apple Silicon)
-- **Linux:** `libgtk-layer-shell-dev`, `libasound2-dev`, `libx11-dev`, `libxtst-dev`, `libxrandr-dev`, `libappindicator3-dev`, `librsvg2-dev`, `libssl-dev`, and Vulkan SDK/headers
+- **Windows x64** (macOS and Linux are not currently supported)
+- Visual Studio Build Tools 2022 (C++ Desktop workload)
+- [Vulkan SDK](https://vulkan.lunarg.com/) + `SPIRV-Headers` (for GPU-accelerated local inference)
+- NSIS (optional, automatically used by `tauri build` to produce the Windows installer)
 
 ### Compile & Run
 
@@ -160,9 +158,9 @@ cargo install tauri-cli --version "^2" --locked
 cargo tauri build
 ```
 
-On Windows x64, this produces the NSIS installer under `src-tauri/target/release/bundle/nsis/`.
+This produces the NSIS installer under `src-tauri/target/release/bundle/nsis/`.
 
-> **Note:** On Windows, set `HANDY_VC_REDIST_DIRS` (pointing to your VS CRT & OpenMP redist folders) before building an installer if you want `build.rs` to bundle VC++ runtime DLLs app-local next to `saystroke.exe`.
+> **Note:** Set `HANDY_VC_REDIST_DIRS` (pointing to your VS CRT & OpenMP redist folders) before building an installer if you want `build.rs` to bundle VC++ runtime DLLs app-local next to `saystroke.exe`.
 
 ---
 
@@ -175,7 +173,7 @@ saystroke --cancel                 # Cancel the active recording
 saystroke --start-hidden           # Launch tucked in the system tray
 saystroke --no-tray                # Launch without a tray icon
 saystroke --debug                  # Enable verbose debug logging
-saystroke --list-devices           # List detected compute devices (Vulkan/Metal/CPU)
+saystroke --list-devices           # List detected compute devices (Vulkan/CPU)
 saystroke --list-models            # List available speech models
 saystroke --transcribe-file <PATH> # Transcribe an audio file headlessly
 ```
