@@ -4,7 +4,7 @@
   <h1>Saystroke</h1>
 
   <p>
-    <strong>Fast, privacy-first voice-to-text for desktop — native Rust UI over the open-source <a href="https://github.com/cjpais/Handy">Handy</a> backend.</strong>
+    <strong>Fast, privacy-first voice-to-text for desktop native Rust UI over the open-source <a href="https://github.com/cjpais/Handy">Handy</a> backend.</strong>
   </p>
 
   <p>
