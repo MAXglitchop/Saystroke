@@ -1,0 +1,44 @@
+# Build outputs
+/target/
+/src-tauri/target/
+/src-tauri/transcribe-libs/
+/src-tauri/gen/schemas/
+/src-tauri/gen/
+
+# Logs & temporary captures
+*.log
+logs/
+recording_*
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local user data & installers
+*.db
+*.db-wal
+*.db-shm
+*.exe
+*.msi
+*.dmg
+*.AppImage
+*.deb
+*.rpm
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.sw?
+*.bak
+
+# Optional frontend / tooling artifacts (not required for Rust build)
+node_modules/
+dist/
+__pycache__/
