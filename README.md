@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/MAXglitchop/Saystroke/releases/latest"><img src="https://img.shields.io/badge/Download-v0.10.3%20Windows%20x64-a982d6.svg" alt="Download v0.10.3" /></a>
+    <a href="https://github.com/MAXglitchop/Saystroke/releases/latest"><img src="https://img.shields.io/badge/Download-v0.10.5%20Windows%20x64-a982d6.svg" alt="Download v0.10.5" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-7d53a6.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Rust-eframe%20%2F%20egui-272420.svg" alt="Native Rust UI" />
     <img src="https://img.shields.io/badge/Platform-Windows%20x64-272420.svg" alt="Platform: Windows x64" />
@@ -45,11 +45,11 @@ It combines a **custom native Rust Windows UI** (`eframe`/`egui` + Win32 layered
 ## How to Install (Windows x64)
 
 ### 1. Download the Installer
-Go to the **[Releases page](https://github.com/MAXglitchop/Saystroke/releases/latest)** and download **`Saystroke_0.10.3_x64-setup.exe`** (~18 MB).
+Go to the **[Releases page](https://github.com/MAXglitchop/Saystroke/releases/latest)** and download **`Saystroke_0.10.5_x64-setup.exe`** (~18 MB).
 
 ### 2. Run Setup
 - If you already have an older version of Saystroke running, **quit it from the system tray icon first**.
-- Double-click `Saystroke_0.10.3_x64-setup.exe` and follow the installer prompts.
+- Double-click `Saystroke_0.10.5_x64-setup.exe` and follow the installer prompts.
 - *SmartScreen note:* Because this build is locally packaged and unsigned, Windows may show **"Windows protected your PC"**. Click **More info**, then click **Run anyway** to continue (you can verify the file SHA-256 checksum on the Releases page first).
 
 ### 3. Launch & Grant Microphone Access

@@ -26,6 +26,10 @@ impl FallbackReason {
     }
 }
 
+/// Top-level shell windows that never host an editable text input (desktop, taskbar, alt-tab).
+/// `Windows.UI.Core.CoreWindow` is intentionally excluded because Windows 11 Search
+/// (`SearchHost.exe`) and Start Menu (`StartMenuExperienceHost.exe`) host real `Edit` (50004)
+/// inputs inside a `CoreWindow` and must be probed via UI Automation.
 #[cfg(any(windows, test))]
 fn is_shell_chrome_class(cls: &str) -> bool {
     matches!(
@@ -36,11 +40,22 @@ fn is_shell_chrome_class(cls: &str) -> bool {
             | "WorkerW"
             | "NotifyIconOverflowWindow"
             | "TopLevelWindowForOverflowXamlIsland"
-            | "Windows.UI.Core.CoreWindow"
             | "MultitaskingViewFrame"
             | "XamlExplorerHostIslandWindow"
-            | "DesktopWindowXamlSource"
-            | "Windows.UI.Input.InputSite.WindowClass"
+    )
+}
+
+#[cfg(any(windows, test))]
+fn is_terminal_class(cls: &str) -> bool {
+    matches!(
+        cls,
+        "CASCADIA_HOSTING_WINDOW_CLASS"
+            | "ConsoleWindowClass"
+            | "mintty"
+            | "VirtualConsoleClass"
+            | "org.wezfurlong.wezterm"
+            | "Alacritty"
+            | "kitty"
     )
 }
 
@@ -126,8 +141,11 @@ fn classify_control_type(
         | 50036 // Table
         | 50037 // TitleBar
         | 50038 // Separator
+        | 50033 // Pane (outer view/canvas when no text input is focused)
         => EditVerdict::NonEditable,
-        // Window / Pane / Custom / unknown — may host custom-rendered text inputs.
+        // Window (50032) and custom/unknown controls: browsers like Firefox/Zen return the
+        // outer Window element when Gecko's accessibility tree does not expose the focused
+        // input, so treat 50032 as Undetermined rather than blocking valid dictation.
         _ => EditVerdict::Undetermined,
     }
 }
@@ -272,11 +290,13 @@ mod win {
     fn probe_editability(fg_hwnd: HWND) -> EditVerdict {
         let cls = read_class_name(fg_hwnd);
         if is_shell_chrome_class(&cls) {
+            log::debug!("InsertionGuard probe: hwnd=0x{:x} cls={cls} -> NonEditable (shell chrome)", fg_hwnd.0 as usize);
             return EditVerdict::NonEditable;
         }
         let is_explorer = matches!(cls.as_str(), "CabinetWClass" | "ExploreWClass");
         let caret = has_win32_caret(fg_hwnd);
         if caret {
+            log::debug!("InsertionGuard probe: hwnd=0x{:x} cls={cls} caret=true -> Editable", fg_hwnd.0 as usize);
             return EditVerdict::Editable;
         }
 
@@ -292,28 +312,36 @@ mod win {
         let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let _co_guard = CoUninitGuard(hr.is_ok());
         if hr.is_err() && hr != RPC_E_CHANGED_MODE {
-            return if is_explorer {
+            let v = if is_explorer {
                 EditVerdict::NonEditable
             } else {
                 EditVerdict::Undetermined
             };
+            log::debug!("InsertionGuard probe: hwnd=0x{:x} cls={cls} CoInitializeEx err={hr:?} -> {v:?}", fg_hwnd.0 as usize);
+            return v;
         }
 
         (|| -> EditVerdict {
             let automation: IUIAutomation =
                 match unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) } {
                     Ok(a) => a,
-                    Err(_) => {
-                        return if is_explorer {
+                    Err(e) => {
+                        let v = if is_explorer {
                             EditVerdict::NonEditable
                         } else {
                             EditVerdict::Undetermined
                         };
+                        log::debug!("InsertionGuard probe: hwnd=0x{:x} cls={cls} CoCreateInstance err={e:?} -> {v:?}", fg_hwnd.0 as usize);
+                        return v;
                     }
                 };
-            let Ok(elem) = (unsafe { automation.GetFocusedElement() }) else {
-                // No element holds keyboard focus (e.g. desktop or transition state).
-                return EditVerdict::NonEditable;
+            let elem = match unsafe { automation.GetFocusedElement() } {
+                Ok(e) => e,
+                Err(e) => {
+                    // No element holds keyboard focus (e.g. desktop or transition state).
+                    log::debug!("InsertionGuard probe: hwnd=0x{:x} cls={cls} GetFocusedElement err={e:?} -> NonEditable", fg_hwnd.0 as usize);
+                    return EditVerdict::NonEditable;
+                }
             };
             let control_type = unsafe { elem.CurrentControlType() }
                 .map(|c| c.0)
@@ -337,13 +365,21 @@ mod win {
                         | "DesktopWindowXamlSource"
                         | "Windows.UI.Input.InputSite.WindowClass"
                 );
-            let v = classify_control_type(
-                control_type,
-                value_read_only,
-                has_text_edit,
-                false,
-                explorer_or_shell,
-            );
+            let v = if is_terminal_class(&cls)
+                && !explorer_or_shell
+                && matches!(control_type, 0 | 50025 | 50032 | 50033)
+            {
+                // Terminals accept pasted input directly even though UIA reports Window/Pane.
+                EditVerdict::Editable
+            } else {
+                classify_control_type(
+                    control_type,
+                    value_read_only,
+                    has_text_edit,
+                    false,
+                    explorer_or_shell,
+                )
+            };
             log::debug!(
                 "InsertionGuard probe: cls={cls} elem_cls={elem_cls} controlType={control_type} readOnly={value_read_only:?} textEdit={has_text_edit} -> {v:?}"
             );
@@ -360,7 +396,18 @@ mod win {
         }
         let fg = unsafe { GetForegroundWindow() };
         if !is_window_usable_foreground(fg) {
-            log::info!("InsertionGuard: foreground window is null, minimized, hidden, or cloaked; showing transcript card");
+            let cls = if fg.0.is_null() {
+                "<null>".to_string()
+            } else {
+                read_class_name(fg)
+            };
+            let visible = !fg.0.is_null() && unsafe { IsWindowVisible(fg).as_bool() };
+            let iconic = !fg.0.is_null() && unsafe { IsIconic(fg).as_bool() };
+            let cloaked = !fg.0.is_null() && is_window_cloaked(fg);
+            log::info!(
+                "InsertionGuard: foreground window unusable (hwnd=0x{:x} cls={cls} visible={visible} iconic={iconic} cloaked={cloaked}); showing transcript card",
+                fg.0 as usize
+            );
             return Some(FallbackReason::NoTextField);
         }
         // Check Saystroke's own native egui window directly via ctx.wants_keyboard_input().
@@ -836,10 +883,24 @@ mod tests {
             classify_control_type(50000, None, false, true, false),
             EditVerdict::Editable
         );
+        // Window (50032) stays Undetermined so browsers like Firefox/Zen whose UIA tree
+        // returns the outer container still receive pasted text.
         assert_eq!(
-            classify_control_type(50033, None, false, false, false),
+            classify_control_type(50032, None, false, false, false),
             EditVerdict::Undetermined
         );
+        assert_eq!(
+            classify_control_type(50033, None, false, false, false),
+            EditVerdict::NonEditable
+        );
+        assert_eq!(
+            classify_control_type(50033, None, false, true, false),
+            EditVerdict::Editable
+        );
+        assert!(is_terminal_class("CASCADIA_HOSTING_WINDOW_CLASS"));
+        assert!(is_terminal_class("ConsoleWindowClass"));
+        assert!(!is_terminal_class("Chrome_WidgetWin_1"));
+        assert!(!is_terminal_class("MozillaWindowClass"));
         assert_eq!(
             classify_control_type(50033, None, false, false, true),
             EditVerdict::NonEditable
@@ -866,6 +927,10 @@ mod tests {
             EditVerdict::Editable
         );
         assert!(is_shell_chrome_class("XamlExplorerHostIslandWindow"));
-        assert!(is_shell_chrome_class("Windows.UI.Input.InputSite.WindowClass"));
+        assert!(is_shell_chrome_class("WorkerW"));
+        // CoreWindow / XAML islands host Windows Search & Start input boxes and must be probed via UIA.
+        assert!(!is_shell_chrome_class("Windows.UI.Core.CoreWindow"));
+        assert!(!is_shell_chrome_class("DesktopWindowXamlSource"));
+        assert!(!is_shell_chrome_class("Windows.UI.Input.InputSite.WindowClass"));
     }
 }
